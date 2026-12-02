@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>STEALTH // COMMS</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+  body { background: #09090b; color: #e4e4e7; font-family: monospace; display: flex; justify-content: center; align-items: center; min-height: 100vh; padding: 16px; }
+  .radio { width: 100%; max-width: 380px; background: #121215; border: 1px solid #27272e; border-radius: 20px; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+  .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #27272e; padding-bottom: 10px; }
+  .brand { font-size: 0.85rem; letter-spacing: 2px; font-weight: bold; color: #71717a; }
+  .status { display: flex; align-items: center; gap: 8px; font-size: 0.72rem; background: #1a1a1f; padding: 5px 10px; border-radius: 99px; border: 1px solid #27272e; }
+  .led { width: 8px; height: 8px; border-radius: 50%; background: #71717a; }
+  .led.standby { background: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
+  .led.connected { background: #10b981; box-shadow: 0 0 8px #10b981; }
+  .led.tx { background: #ef4444; box-shadow: 0 0 12px #ef4444; }
+  .ptt-wrap { display: flex; justify-content: center; padding: 8px 0; }
+  .ptt { width: 160px; height: 160px; border-radius: 50%; background: #1c1c21; border: 4px solid #27272e; color: #71717a; font-family: inherit; font-size: 0.9rem; font-weight: bold; cursor: pointer; touch-action: manipulation; }
+  .ptt:disabled { opacity: 0.35; cursor: not-allowed; }
+  .ptt:not(:disabled):active, .ptt.tx { border-color: #ef4444; color: #fff; background: #2a1215; }
+  .panel { background: #1a1a1f; border: 1px solid #27272e; border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .btn { background: #222228; color: #e4e4e7; border: 1px solid #32323b; padding: 10px 6px; border-radius: 6px; font-family: inherit; font-size: 0.72rem; cursor: pointer; touch-action: manipulation; }
+  .btn:disabled { opacity: 0.35; }
+  textarea { width: 100%; height: 60px; background: #09090b; border: 1px solid #27272e; border-radius: 6px; color: #e4e4e7; font-family: inherit; font-size: 0.68rem; padding: 6px; resize: none; user-select: text; -webkit-user-select: text; }
+  .hint { font-size: 0.66rem; color: #71717a; }
+</style>
+</head>
+<body>
+<div class="radio">
+  <div class="header">
+    <div class="brand">UNIT // P2P-01</div>
+    <div class="status"><div id="led" class="led"></div><span id="statusText">OFFLINE</span></div>
+  </div>
+  <div class="ptt-wrap">
+    <button id="pttBtn" class="ptt" disabled>PUSH TO TALK</button>
+  </div>
+  <div class="panel">
+    <div class="btns">
+      <button id="createBtn" class="btn">1. CREATE LINK</button>
+      <button id="connectBtn" class="btn">2. CONNECT</button>
+    </div>
+    <textarea id="box" placeholder="Paste or copy connection code here..."></textarea>
+    <button id="copyBtn" class="btn">COPY CODE</button>
+    <div class="hint" id="hint">Tap CREATE LINK on one device to start.</div>
+  </div>
+</div>
+<audio id="remoteAudio" autoplay playsinline></audio>
+<script>
+  let pc = null, stream = null, track = null, tx = false, ctx = null;
+  const $ = id => document.getElementById(id);
+  const led = $('led'), statusText = $('statusText'), pttBtn = $('pttBtn'), createBtn = $('createBtn'), connectBtn = $('connectBtn'), copyBtn = $('copyBtn'), box = $('box'), hint = $('hint'), remoteAudio = $('remoteAudio');
+
+  function unlock() {
+    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === 'suspended') ctx.resume();
+  }
+
+  function beep(freq) {
+    unlock();
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;
+    o.connect(g); g.connect(ctx.destination);
+    o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(0.08, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+    o.start(t); o.stop(t + 0.1);
+  }
+
+  function setStatus(cls, text) { led.className = 'led ' + cls; statusText.textContent = text; }
+
+  async function initPC() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('HTTPS required for microphone access.');
+    }
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    track = stream.getAudioTracks()[0];
+    track.enabled = false;
+    pc = new RTCPeerConnection();
+    pc.addTrack(track, stream);
+    pc.ontrack = e => { remoteAudio.srcObject = e.streams[0]; remoteAudio.play().catch(() => {}); };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'connected') {
+        setStatus('connected', 'LINK ACTIVE'); pttBtn.disabled = false; hint.textContent = 'Connected! Hold button to speak.';
+      } else if (['disconnected', 'failed'].includes(pc.connectionState)) {
+        setStatus('', 'LINK LOST'); pttBtn.disabled = true;
+      }
+    };
+  }
+
+  function waitICE(p) {
+    return new Promise(res => {
+      if (p.iceGatheringState === 'complete') return res();
+      const fn = () => { if (p.iceGatheringState === 'complete') { p.removeEventListener('icegatheringstatechange', fn); res(); } };
+      p.addEventListener('icegatheringstatechange', fn);
+      setTimeout(res, 2000);
+    });
+  }
+
+  copyBtn.onclick = () => {
+    if (!box.value) return;
+    box.select(); box.setSelectionRange(0, 99999);
+    navigator.clipboard ? navigator.clipboard.writeText(box.value) : document.execCommand('copy');
+    copyBtn.textContent = 'COPIED!';
+    setTimeout(() => copyBtn.textContent = 'COPY CODE', 1500);
+  };
+
+  createBtn.onclick = async () => {
+    unlock();
+    try {
+      createBtn.disabled = true; setStatus('standby', 'GENERATING...');
+      await initPC();
+      await pc.setLocalDescription(await pc.createOffer());
+      await waitICE(pc);
+      box.value = btoa(JSON.stringify(pc.localDescription));
+      setStatus('standby', 'AWAITING REPLY');
+      hint.textContent = 'Tap COPY CODE, send to Unit B, then paste reply.';
+    } catch (e) {
+      alert(e.name + ': ' + e.message); createBtn.disabled = false; setStatus('', 'ERROR');
+    }
+  };
+
+  connectBtn.onclick = async () => {
+    unlock();
+    const raw = box.value.trim();
+    if (!raw) return alert('Paste a code first.');
+    try {
+      const desc = JSON.parse(atob(raw));
+      if (desc.type === 'offer') {
+        createBtn.disabled = true; setStatus('standby', 'PAIRING...');
+        await initPC();
+        await pc.setRemoteDescription(new RTCSessionDescription(desc));
+        await pc.setLocalDescription(await pc.createAnswer());
+        await waitICE(pc);
+        box.value = btoa(JSON.stringify(pc.localDescription));
+        setStatus('standby', 'SEND REPLY');
+        hint.textContent = 'Tap COPY CODE and send reply back to Unit A.';
+      } else if (desc.type === 'answer') {
+        await pc.setRemoteDescription(new RTCSessionDescription(desc));
+        box.value = '';
+      }
+    } catch (e) { alert('Error: ' + e.message); }
+  };
+
+  function startTX(e) {
+    if (e) e.preventDefault();
+    if (pttBtn.disabled || tx) return;
+    tx = true; track.enabled = true; pttBtn.classList.add('tx'); setStatus('tx', 'TRANSMITTING'); beep(1100);
+  }
+
+  function stopTX(e) {
+    if (e) e.preventDefault();
+    if (!tx) return;
+    tx = false; track.enabled = false; pttBtn.classList.remove('tx'); setStatus('connected', 'LINK ACTIVE'); beep(650);
+  }
+
+  pttBtn.onmousedown = startTX; window.onmouseup = stopTX;
+  pttBtn.ontouchstart = startTX; window.ontouchend = stopTX;
+  window.onkeydown = e => { if (e.code === 'Space' && document.activeElement !== box) startTX(e); };
+  window.onkeyup = e => { if (e.code === 'Space' && document.activeElement !== box) stopTX(e); };
+</script>
+</body>
+</html>
