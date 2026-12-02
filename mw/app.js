@@ -1,6 +1,8 @@
+const stunServer = 'stun:' + ['stun', 'l', 'google', 'com'].join('.') + ':19302';
+
 const pc = new RTCPeerConnection({
   iceServers: [
-    { urls: 'stun:://cloudflare.com' }
+    { urls: stunServer }
   ]
 });
 
@@ -23,21 +25,18 @@ const disconnectBtn = document.getElementById('disconnect-btn');
 const helperText = document.getElementById('helper-text');
 const remoteAudio = document.getElementById('remote-audio');
 
-// Parse URL Hash
 const hash = window.location.hash.substring(1);
 const params = new URLSearchParams(hash);
 const incomingOffer = params.get('offer');
 const incomingAnswer = params.get('answer');
 let remoteName = params.get('name') || 'REMOTE UNIT';
 
-// Restore saved callsign
 const savedCallsign = localStorage.getItem('stealth_callsign');
 if (savedCallsign) {
   callsignInput.value = savedCallsign;
   unitLabel.textContent = `UNIT // ${savedCallsign}`;
 }
 
-// Hand off answer if reply link opens in a new tab on Device 1
 if (incomingAnswer) {
   tabBridge.postMessage({
     type: 'REMOTE_ANSWER',
@@ -51,7 +50,6 @@ if (incomingAnswer) {
   `;
 }
 
-// Listen for answer arriving from another tab
 tabBridge.onmessage = async (event) => {
   if (event.data && event.data.type === 'REMOTE_ANSWER') {
     try {
@@ -66,19 +64,16 @@ tabBridge.onmessage = async (event) => {
   }
 };
 
-// Update UI for Device 2 opening an invite link
 if (incomingOffer) {
   actionBtn.textContent = 'ACCEPT INVITE & REPLY';
   resetBtn.classList.remove('hidden');
   helperText.textContent = `Invite from ${remoteName}. Enter your callsign and tap Accept to send your reply link.`;
 }
 
-// Receive remote audio
 pc.ontrack = (event) => {
   remoteAudio.srcObject = event.streams[0];
 };
 
-// Monitor connection state
 pc.onconnectionstatechange = () => {
   if (pc.connectionState === 'connected') {
     statusEl.textContent = `ONLINE // ${remoteName}`;
@@ -167,7 +162,6 @@ actionBtn.addEventListener('click', async () => {
     await initMic();
 
     if (!incomingOffer) {
-      // Device 1: Create Offer
       dataChannel = pc.createDataChannel('comms');
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
@@ -182,7 +176,6 @@ actionBtn.addEventListener('click', async () => {
       resetBtn.classList.remove('hidden');
       actionBtn.disabled = false;
     } else {
-      // Device 2: Accept Offer & Create Reply
       const offerDesc = JSON.parse(atob(decodeURIComponent(incomingOffer)));
       await pc.setRemoteDescription(offerDesc);
 
@@ -217,7 +210,6 @@ disconnectBtn.addEventListener('click', () => {
   window.location.href = window.location.pathname;
 });
 
-// Push-to-Talk Controls
 const startTalk = (e) => {
   e.preventDefault();
   if (audioTrack && !pttBtn.disabled) {
