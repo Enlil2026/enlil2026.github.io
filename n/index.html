@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>STEALTH // COMMS</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://unpkg.com"></script>
+</head>
+<body>
+
+  <div class="container">
+    <h1>STEALTH // COMMS</h1>
+    <div id="unit-label" class="unit-label">UNIT // OFFLINE</div>
+    <div id="status" class="status">OFFLINE</div>
+
+    <!-- Step 1: Go Online with Callsign -->
+    <div id="login-panel">
+      <input type="text" id="my-callsign" placeholder="YOUR CALLSIGN (E.G. UNIT-01)" maxlength="15" />
+      <button id="online-btn" class="btn-primary">GO ONLINE</button>
+    </div>
+
+    <!-- Step 2: Send or Accept Invite on Same Screen -->
+    <div id="lobby-panel" class="hidden">
+      <div id="incoming-box" class="incoming-box hidden">
+        <div id="incoming-text" class="incoming-text">INCOMING INVITE</div>
+        <button id="accept-btn" class="btn-primary">ACCEPT INVITE</button>
+      </div>
+
+      <input type="text" id="target-callsign" placeholder="TARGET CALLSIGN (E.G. UNIT-02)" maxlength="15" />
+      <button id="invite-btn" class="btn-primary">SEND INVITE</button>
+      <button id="logout-btn" class="btn-secondary">GO OFFLINE</button>
+    </div>
+
+    <!-- Step 3: Push to Talk -->
+    <div id="comms-panel" class="hidden">
+      <button id="ptt-btn" class="btn-ptt" disabled>HOLD TO TALK</button>
+      <button id="disconnect-btn" class="btn-secondary">END CALL</button>
+    </div>
+
+    <div id="helper-text" class="info">Enter your callsign to go online.</div>
+    <audio id="remote-audio" autoplay playsinline></audio>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
