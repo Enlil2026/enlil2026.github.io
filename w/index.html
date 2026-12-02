@@ -78,7 +78,7 @@
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     track = stream.getAudioTracks()[0];
     track.enabled = false;
-    pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:://google.com' }] });
+    pc = new RTCPeerConnection();
     pc.addTrack(track, stream);
     pc.ontrack = e => { remoteAudio.srcObject = e.streams[0]; };
     pc.onconnectionstatechange = () => {
