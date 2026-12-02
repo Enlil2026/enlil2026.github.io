@@ -50,10 +50,25 @@
 <script>
   var pc = null, stream = null, track = null, tx = false, ctx = null;
   function $(id) { return document.getElementById(id); }
-  var led = $('led'), statusText = $('statusText'), pttBtn = $('pttBtn'), createBtn = $('createBtn'), connectBtn = $('connectBtn'), copyBtn = $('copyBtn'), box = $('box'), hint = $('hint'), remoteAudio = $('remoteAudio');
+  var led = $('led'), statusText = $('statusText'), pttBtn = $('pttBtn'), createBtn = $('createBtn'), connectBtn = $('connectBtn'), box = $('box'), hint = $('hint'), remoteAudio = $('remoteAudio');
+  var modalBg = $('modalBg'), modalTitle = $('modalTitle'), modalSub = $('modalSub'), modalBox = $('modalBox'), modalCopyBtn = $('modalCopyBtn'), modalShareBtn = $('modalShareBtn'), modalCloseBtn = $('modalCloseBtn');
 
   function log(msg) { hint.textContent = msg; }
   function setStatus(cls, text) { led.className = 'led ' + cls; statusText.textContent = text; }
+
+  function openModal(title, sub, code) {
+    modalTitle.textContent = title;
+    modalSub.textContent = sub;
+    modalBox.value = code;
+    modalCopyBtn.textContent = 'COPY CODE';
+    if (!navigator.share) modalShareBtn.style.display = 'none';
+    modalBg.classList.add('open');
+  }
+
+  function closeModal(e) {
+    if (e) e.preventDefault();
+    modalBg.classList.remove('open');
+  }
 
   function unlock() {
     try {
@@ -127,13 +142,13 @@
     });
   }
 
+  // UNIT A: No popup—puts invite code directly in the box
   function handleCreate(e) {
     if (e) e.preventDefault();
     if (createBtn.disabled) return;
     unlock();
     createBtn.disabled = true;
     setStatus('standby', 'GENERATING...');
-    log('Starting...');
     initPC().then(function() {
       log('3/4 Creating offer...');
       return pc.createOffer();
@@ -143,9 +158,14 @@
       log('4/4 Gathering network...');
       return waitICE(pc);
     }).then(function() {
-      box.value = encodeDesc(pc.localDescription);
+      var code = encodeDesc(pc.localDescription);
+      box.value = code;
+      box.focus();
+      box.select();
+      try { document.execCommand('copy'); } catch (err) {}
+      if (navigator.clipboard) navigator.clipboard.writeText(code).catch(function() {});
       setStatus('standby', 'AWAITING REPLY');
-      log('Done! Tap COPY CODE and send to Unit B.');
+      log('Invite code ready in box! Send to Unit B, then paste their reply here.');
     }).catch(function(err) {
       createBtn.disabled = false;
       setStatus('', 'ERROR');
@@ -153,6 +173,7 @@
     });
   }
 
+  // UNIT B: Triggers the popup modal with the reply code
   function handleConnect(e) {
     if (e) e.preventDefault();
     unlock();
@@ -172,9 +193,11 @@
         }).then(function() {
           return waitICE(pc);
         }).then(function() {
-          box.value = encodeDesc(pc.localDescription);
+          var reply = encodeDesc(pc.localDescription);
+          box.value = '';
           setStatus('standby', 'SEND REPLY');
-          log('Done! Tap COPY CODE and send reply back.');
+          log('Send reply code back to Unit A to finish linking.');
+          openModal('UNIT B // REPLY READY', 'Copy or share this reply code back to Unit A to open the channel.', reply);
         }).catch(function(err) {
           log('ERR: ' + err.name + ' - ' + err.message);
         });
@@ -191,26 +214,35 @@
     }
   }
 
-  function handleCopy(e) {
+  function handleModalCopy(e) {
     if (e) e.preventDefault();
-    if (!box.value) return;
-    box.focus();
-    box.select();
-    box.setSelectionRange(0, 99999);
+    modalBox.focus();
+    modalBox.select();
+    modalBox.setSelectionRange(0, 99999);
     try { document.execCommand('copy'); } catch (err) {}
     if (navigator.clipboard) {
-      navigator.clipboard.writeText(box.value).catch(function() {});
+      navigator.clipboard.writeText(modalBox.value).catch(function() {});
     }
-    copyBtn.textContent = 'COPIED!';
-    setTimeout(function() { copyBtn.textContent = 'COPY CODE'; }, 1500);
+    modalCopyBtn.textContent = 'COPIED TO CLIPBOARD!';
+  }
+
+  function handleModalShare(e) {
+    if (e) e.preventDefault();
+    if (navigator.share) {
+      navigator.share({ text: modalBox.value }).catch(function() {});
+    }
   }
 
   createBtn.addEventListener('click', handleCreate);
   createBtn.addEventListener('touchend', handleCreate);
   connectBtn.addEventListener('click', handleConnect);
   connectBtn.addEventListener('touchend', handleConnect);
-  copyBtn.addEventListener('click', handleCopy);
-  copyBtn.addEventListener('touchend', handleCopy);
+  modalCopyBtn.addEventListener('click', handleModalCopy);
+  modalCopyBtn.addEventListener('touchend', handleModalCopy);
+  modalShareBtn.addEventListener('click', handleModalShare);
+  modalShareBtn.addEventListener('touchend', handleModalShare);
+  modalCloseBtn.addEventListener('click', closeModal);
+  modalCloseBtn.addEventListener('touchend', closeModal);
 
   function startTX(e) {
     if (e) e.preventDefault();
