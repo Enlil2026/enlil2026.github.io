@@ -110,8 +110,9 @@
       navigator.clipboard?.writeText(code).catch(() => {});
       setStatus('standby', 'AWAITING REPLY'); hint.textContent = 'Code copied! Send to Unit B, then paste their reply here.';
     } catch (e) {
-      alert('Mic error: Ensure HTTPS or localhost and allow mic permissions.'); createBtn.disabled = false; setStatus('', 'ERROR');
+      alert(e.name + ': ' + e.message); createBtn.disabled = false; setStatus('', 'ERROR');
     }
+
   };
 
   connectBtn.onclick = async () => {
