@@ -52,36 +52,46 @@
   const $ = id => document.getElementById(id);
   const led = $('led'), statusText = $('statusText'), pttBtn = $('pttBtn'), createBtn = $('createBtn'), connectBtn = $('connectBtn'), copyBtn = $('copyBtn'), box = $('box'), hint = $('hint'), remoteAudio = $('remoteAudio');
 
+  function log(msg) { hint.textContent = msg; }
+  function setStatus(cls, text) { led.className = 'led ' + cls; statusText.textContent = text; }
+
   function unlock() {
-    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-    if (ctx.state === 'suspended') ctx.resume();
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC && !ctx) ctx = new AC();
+      if (ctx && ctx.state === 'suspended') ctx.resume();
+    } catch (e) {}
   }
 
   function beep(freq) {
-    unlock();
-    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;
-    o.connect(g); g.connect(ctx.destination);
-    o.frequency.setValueAtTime(freq, t);
-    g.gain.setValueAtTime(0.08, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
-    o.start(t); o.stop(t + 0.1);
+    try {
+      unlock();
+      if (!ctx) return;
+      const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;
+      o.connect(g); g.connect(ctx.destination);
+      o.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.08, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+      o.start(t); o.stop(t + 0.1);
+    } catch (e) {}
   }
 
-  function setStatus(cls, text) { led.className = 'led ' + cls; statusText.textContent = text; }
-
   async function initPC() {
+    log('1/4 Requesting mic...');
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      throw new Error('HTTPS required for microphone access.');
+      throw new Error('Mic API unavailable (check HTTPS).');
     }
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     track = stream.getAudioTracks()[0];
     track.enabled = false;
+
+    log('2/4 Creating WebRTC...');
     pc = new RTCPeerConnection();
     pc.addTrack(track, stream);
     pc.ontrack = e => { remoteAudio.srcObject = e.streams[0]; remoteAudio.play().catch(() => {}); };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'connected') {
-        setStatus('connected', 'LINK ACTIVE'); pttBtn.disabled = false; hint.textContent = 'Connected! Hold button to speak.';
+        setStatus('connected', 'LINK ACTIVE'); pttBtn.disabled = false; log('Connected! Hold button to speak.');
       } else if (['disconnected', 'failed'].includes(pc.connectionState)) {
         setStatus('', 'LINK LOST'); pttBtn.disabled = true;
       }
@@ -97,10 +107,19 @@
     });
   }
 
+  function encodeDesc(desc) {
+    return btoa(unescape(encodeURIComponent(JSON.stringify({ type: desc.type, sdp: desc.sdp }))));
+  }
+
+  function decodeDesc(str) {
+    return JSON.parse(decodeURIComponent(escape(atob(str))));
+  }
+
   copyBtn.onclick = () => {
     if (!box.value) return;
-    box.select(); box.setSelectionRange(0, 99999);
-    navigator.clipboard ? navigator.clipboard.writeText(box.value) : document.execCommand('copy');
+    box.focus(); box.select(); box.setSelectionRange(0, 99999);
+    try { document.execCommand('copy'); } catch (e) {}
+    if (navigator.clipboard) navigator.clipboard.writeText(box.value).catch(() => {});
     copyBtn.textContent = 'COPIED!';
     setTimeout(() => copyBtn.textContent = 'COPY CODE', 1500);
   };
@@ -108,38 +127,49 @@
   createBtn.onclick = async () => {
     unlock();
     try {
-      createBtn.disabled = true; setStatus('standby', 'GENERATING...');
+      createBtn.disabled = true;
+      setStatus('standby', 'GENERATING...');
       await initPC();
-      await pc.setLocalDescription(await pc.createOffer());
+      log('3/4 Creating offer...');
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      log('4/4 Gathering network...');
       await waitICE(pc);
-      box.value = btoa(JSON.stringify(pc.localDescription));
+      box.value = encodeDesc(pc.localDescription);
       setStatus('standby', 'AWAITING REPLY');
-      hint.textContent = 'Tap COPY CODE, send to Unit B, then paste reply.';
+      log('Done! Tap COPY CODE and send to Unit B.');
     } catch (e) {
-      alert(e.name + ': ' + e.message); createBtn.disabled = false; setStatus('', 'ERROR');
+      createBtn.disabled = false;
+      setStatus('', 'ERROR');
+      log('ERR: ' + e.name + ' - ' + e.message);
     }
   };
 
   connectBtn.onclick = async () => {
     unlock();
     const raw = box.value.trim();
-    if (!raw) return alert('Paste a code first.');
+    if (!raw) return log('Paste a code into the box first.');
     try {
-      const desc = JSON.parse(atob(raw));
+      const desc = decodeDesc(raw);
       if (desc.type === 'offer') {
-        createBtn.disabled = true; setStatus('standby', 'PAIRING...');
+        createBtn.disabled = true;
+        setStatus('standby', 'PAIRING...');
         await initPC();
         await pc.setRemoteDescription(new RTCSessionDescription(desc));
-        await pc.setLocalDescription(await pc.createAnswer());
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
         await waitICE(pc);
-        box.value = btoa(JSON.stringify(pc.localDescription));
+        box.value = encodeDesc(pc.localDescription);
         setStatus('standby', 'SEND REPLY');
-        hint.textContent = 'Tap COPY CODE and send reply back to Unit A.';
+        log('Done! Tap COPY CODE and send reply back.');
       } else if (desc.type === 'answer') {
         await pc.setRemoteDescription(new RTCSessionDescription(desc));
         box.value = '';
+        log('Connecting...');
       }
-    } catch (e) { alert('Error: ' + e.message); }
+    } catch (e) {
+      log('ERR: ' + e.name + ' - ' + e.message);
+    }
   };
 
   function startTX(e) {
@@ -156,8 +186,7 @@
 
   pttBtn.onmousedown = startTX; window.onmouseup = stopTX;
   pttBtn.ontouchstart = startTX; window.ontouchend = stopTX;
-  window.onkeydown = e => { if (e.code === 'Space' && document.activeElement !== box) startTX(e); };
-  window.onkeyup = e => { if (e.code === 'Space' && document.activeElement !== box) stopTX(e); };
 </script>
+
 </body>
 </html>
