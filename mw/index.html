@@ -48,16 +48,16 @@
 </div>
 <audio id="remoteAudio" autoplay playsinline></audio>
 <script>
-  let pc = null, stream = null, track = null, tx = false, ctx = null;
-  const $ = id => document.getElementById(id);
-  const led = $('led'), statusText = $('statusText'), pttBtn = $('pttBtn'), createBtn = $('createBtn'), connectBtn = $('connectBtn'), copyBtn = $('copyBtn'), box = $('box'), hint = $('hint'), remoteAudio = $('remoteAudio');
+  var pc = null, stream = null, track = null, tx = false, ctx = null;
+  function $(id) { return document.getElementById(id); }
+  var led = $('led'), statusText = $('statusText'), pttBtn = $('pttBtn'), createBtn = $('createBtn'), connectBtn = $('connectBtn'), copyBtn = $('copyBtn'), box = $('box'), hint = $('hint'), remoteAudio = $('remoteAudio');
 
   function log(msg) { hint.textContent = msg; }
   function setStatus(cls, text) { led.className = 'led ' + cls; statusText.textContent = text; }
 
   function unlock() {
     try {
-      const AC = window.AudioContext || window.webkitAudioContext;
+      var AC = window.AudioContext || window.webkitAudioContext;
       if (AC && !ctx) ctx = new AC();
       if (ctx && ctx.state === 'suspended') ctx.resume();
     } catch (e) {}
@@ -67,7 +67,7 @@
     try {
       unlock();
       if (!ctx) return;
-      const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;
+      var o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;
       o.connect(g); g.connect(ctx.destination);
       o.frequency.setValueAtTime(freq, t);
       g.gain.setValueAtTime(0.08, t);
@@ -76,32 +76,15 @@
     } catch (e) {}
   }
 
-  async function initPC() {
-    log('1/4 Requesting mic...');
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      throw new Error('Mic API unavailable (check HTTPS).');
-    }
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    track = stream.getAudioTracks()[0];
-    track.enabled = false;
-
-    log('2/4 Creating WebRTC...');
-    pc = new RTCPeerConnection();
-    pc.addTrack(track, stream);
-    pc.ontrack = e => { remoteAudio.srcObject = e.streams[0]; remoteAudio.play().catch(() => {}); };
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'connected') {
-        setStatus('connected', 'LINK ACTIVE'); pttBtn.disabled = false; log('Connected! Hold button to speak.');
-      } else if (['disconnected', 'failed'].includes(pc.connectionState)) {
-        setStatus('', 'LINK LOST'); pttBtn.disabled = true;
-      }
-    };
-  }
-
   function waitICE(p) {
-    return new Promise(res => {
+    return new Promise(function(res) {
       if (p.iceGatheringState === 'complete') return res();
-      const fn = () => { if (p.iceGatheringState === 'complete') { p.removeEventListener('icegatheringstatechange', fn); res(); } };
+      function fn() {
+        if (p.iceGatheringState === 'complete') {
+          p.removeEventListener('icegatheringstatechange', fn);
+          res();
+        }
+      }
       p.addEventListener('icegatheringstatechange', fn);
       setTimeout(res, 2000);
     });
@@ -115,62 +98,119 @@
     return JSON.parse(decodeURIComponent(escape(atob(str))));
   }
 
-  copyBtn.onclick = () => {
-    if (!box.value) return;
-    box.focus(); box.select(); box.setSelectionRange(0, 99999);
-    try { document.execCommand('copy'); } catch (e) {}
-    if (navigator.clipboard) navigator.clipboard.writeText(box.value).catch(() => {});
-    copyBtn.textContent = 'COPIED!';
-    setTimeout(() => copyBtn.textContent = 'COPY CODE', 1500);
-  };
+  function initPC() {
+    log('1/4 Requesting mic...');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return Promise.reject(new Error('Mic API unavailable (check HTTPS).'));
+    }
+    return navigator.mediaDevices.getUserMedia({ audio: true }).then(function(s) {
+      stream = s;
+      track = stream.getAudioTracks()[0];
+      track.enabled = false;
+      log('2/4 Creating WebRTC...');
+      pc = new RTCPeerConnection();
+      pc.addTrack(track, stream);
+      pc.ontrack = function(e) {
+        remoteAudio.srcObject = e.streams[0];
+        remoteAudio.play().catch(function() {});
+      };
+      pc.onconnectionstatechange = function() {
+        if (pc.connectionState === 'connected') {
+          setStatus('connected', 'LINK ACTIVE');
+          pttBtn.disabled = false;
+          log('Connected! Hold button to speak.');
+        } else if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+          setStatus('', 'LINK LOST');
+          pttBtn.disabled = true;
+        }
+      };
+    });
+  }
 
-  createBtn.onclick = async () => {
+  function handleCreate(e) {
+    if (e) e.preventDefault();
+    if (createBtn.disabled) return;
     unlock();
-    try {
-      createBtn.disabled = true;
-      setStatus('standby', 'GENERATING...');
-      await initPC();
+    createBtn.disabled = true;
+    setStatus('standby', 'GENERATING...');
+    log('Starting...');
+    initPC().then(function() {
       log('3/4 Creating offer...');
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
+      return pc.createOffer();
+    }).then(function(offer) {
+      return pc.setLocalDescription(offer);
+    }).then(function() {
       log('4/4 Gathering network...');
-      await waitICE(pc);
+      return waitICE(pc);
+    }).then(function() {
       box.value = encodeDesc(pc.localDescription);
       setStatus('standby', 'AWAITING REPLY');
       log('Done! Tap COPY CODE and send to Unit B.');
-    } catch (e) {
+    }).catch(function(err) {
       createBtn.disabled = false;
       setStatus('', 'ERROR');
-      log('ERR: ' + e.name + ' - ' + e.message);
-    }
-  };
+      log('ERR: ' + err.name + ' - ' + err.message);
+    });
+  }
 
-  connectBtn.onclick = async () => {
+  function handleConnect(e) {
+    if (e) e.preventDefault();
     unlock();
-    const raw = box.value.trim();
+    var raw = box.value.trim();
     if (!raw) return log('Paste a code into the box first.');
     try {
-      const desc = decodeDesc(raw);
+      var desc = decodeDesc(raw);
       if (desc.type === 'offer') {
         createBtn.disabled = true;
         setStatus('standby', 'PAIRING...');
-        await initPC();
-        await pc.setRemoteDescription(new RTCSessionDescription(desc));
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        await waitICE(pc);
-        box.value = encodeDesc(pc.localDescription);
-        setStatus('standby', 'SEND REPLY');
-        log('Done! Tap COPY CODE and send reply back.');
+        initPC().then(function() {
+          return pc.setRemoteDescription(new RTCSessionDescription(desc));
+        }).then(function() {
+          return pc.createAnswer();
+        }).then(function(answer) {
+          return pc.setLocalDescription(answer);
+        }).then(function() {
+          return waitICE(pc);
+        }).then(function() {
+          box.value = encodeDesc(pc.localDescription);
+          setStatus('standby', 'SEND REPLY');
+          log('Done! Tap COPY CODE and send reply back.');
+        }).catch(function(err) {
+          log('ERR: ' + err.name + ' - ' + err.message);
+        });
       } else if (desc.type === 'answer') {
-        await pc.setRemoteDescription(new RTCSessionDescription(desc));
-        box.value = '';
-        log('Connecting...');
+        pc.setRemoteDescription(new RTCSessionDescription(desc)).then(function() {
+          box.value = '';
+          log('Connecting...');
+        }).catch(function(err) {
+          log('ERR: ' + err.name + ' - ' + err.message);
+        });
       }
-    } catch (e) {
-      log('ERR: ' + e.name + ' - ' + e.message);
+    } catch (err) {
+      log('ERR: ' + err.name + ' - ' + err.message);
     }
-  };
+  }
+
+  function handleCopy(e) {
+    if (e) e.preventDefault();
+    if (!box.value) return;
+    box.focus();
+    box.select();
+    box.setSelectionRange(0, 99999);
+    try { document.execCommand('copy'); } catch (err) {}
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(box.value).catch(function() {});
+    }
+    copyBtn.textContent = 'COPIED!';
+    setTimeout(function() { copyBtn.textContent = 'COPY CODE'; }, 1500);
+  }
+
+  createBtn.addEventListener('click', handleCreate);
+  createBtn.addEventListener('touchend', handleCreate);
+  connectBtn.addEventListener('click', handleConnect);
+  connectBtn.addEventListener('touchend', handleConnect);
+  copyBtn.addEventListener('click', handleCopy);
+  copyBtn.addEventListener('touchend', handleCopy);
 
   function startTX(e) {
     if (e) e.preventDefault();
@@ -184,9 +224,12 @@
     tx = false; track.enabled = false; pttBtn.classList.remove('tx'); setStatus('connected', 'LINK ACTIVE'); beep(650);
   }
 
-  pttBtn.onmousedown = startTX; window.onmouseup = stopTX;
-  pttBtn.ontouchstart = startTX; window.ontouchend = stopTX;
+  pttBtn.addEventListener('mousedown', startTX);
+  window.addEventListener('mouseup', stopTX);
+  pttBtn.addEventListener('touchstart', startTX);
+  window.addEventListener('touchend', stopTX);
 </script>
+
 
 </body>
 </html>
