@@ -5,9 +5,6 @@ let localStream = null;
 let audioTrack = null;
 
 const PREFIX = 'stealth-comms-v1-';
-// Replace with your backend endpoint & VAPID public key for closed-tab wakeups
-const PUSH_SERVER_URL = 'https://example.com'; 
-const VAPID_PUBLIC_KEY = 'YOUR_PUBLIC_VAPID_KEY_HERE';
 
 const statusEl = document.getElementById('status');
 const unitLabel = document.getElementById('unit-label');
@@ -30,45 +27,8 @@ const disconnectBtn = document.getElementById('disconnect-btn');
 const helperText = document.getElementById('helper-text');
 const remoteAudio = document.getElementById('remote-audio');
 
-// Restore saved callsign
 const savedName = localStorage.getItem('stealth_callsign');
 if (savedName) myCallsignInput.value = savedName;
-
-// Helper to convert VAPID key for PushManager
-function urlBase64ToUint8Array(base64String) {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const rawData = window.atob(base64);
-  return Uint8Array.from([...rawData].map((char) => char.charCodeAt(0)));
-}
-
-// Register Service Worker & Subscribe to Web Push
-async function setupWebPush(callsign) {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
-  try {
-    const reg = await navigator.serviceWorker.register('/sw.js');
-    const permission = await Notification.requestPermission();
-    if (permission !== 'granted') return;
-
-    let sub = await reg.pushManager.getSubscription();
-    if (!sub && VAPID_PUBLIC_KEY !== 'YOUR_PUBLIC_VAPID_KEY_HERE') {
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
-      });
-    }
-
-    if (sub && PUSH_SERVER_URL !== 'https://example.com') {
-      await fetch(`${PUSH_SERVER_URL}/register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ callsign, subscription: sub })
-      });
-    }
-  } catch (err) {
-    console.warn('Web Push setup skipped or failed:', err);
-  }
-}
 
 async function initMic() {
   if (!localStream) {
@@ -93,7 +53,7 @@ async function initMic() {
 
 function setupCallEvents(call, remoteCallsign) {
   currentCall = call;
-  // Save active partner so a page refresh automatically reconnects
+  // Remember active partner in case the page is refreshed mid-call
   localStorage.setItem('stealth_active_partner', remoteCallsign);
 
   call.on('stream', (remoteStream) => {
@@ -135,23 +95,10 @@ function initiateCall(targetName) {
   inviteBtn.textContent = `CALLING ${targetName}...`;
   helperText.textContent = `Connecting to ${targetName}...`;
 
-  // Send a background Web Push ping in case their tab is closed
-  if (PUSH_SERVER_URL !== 'https://example.com') {
-    fetch(`${PUSH_SERVER_URL}/ping`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from: localStorage.getItem('stealth_callsign'),
-        to: targetName
-      })
-    }).catch(() => {});
-  }
-
   const call = peer.call(PREFIX + targetName, localStream);
   setupCallEvents(call, targetName);
 }
 
-// Core Go-Online logic (reused for manual click & auto-reconnect)
 async function goOnline(myName) {
   localStorage.setItem('stealth_callsign', myName);
   localStorage.setItem('stealth_is_online', 'true');
@@ -160,11 +107,8 @@ async function goOnline(myName) {
   onlineBtn.textContent = 'CONNECTING...';
 
   await initMic();
-  setupWebPush(myName);
 
-  // Destroy stale peer instance if reconnecting
   if (peer && !peer.destroyed) peer.destroy();
-
   peer = new Peer(PREFIX + myName);
 
   peer.on('open', () => {
@@ -174,16 +118,9 @@ async function goOnline(myName) {
     loginPanel.classList.add('hidden');
     lobbyPanel.classList.remove('hidden');
 
-    // Check if opened via push notification (?autoAccept=CALLSIGN) or refreshed mid-call
-    const urlParams = new URLSearchParams(window.location.search);
-    const autoAcceptTarget = urlParams.get('autoAccept');
+    // Auto-redial if the page was refreshed during an active call
     const savedPartner = localStorage.getItem('stealth_active_partner');
-
-    if (autoAcceptTarget) {
-      // Clean URL and dial back caller immediately
-      window.history.replaceState({}, document.title, window.location.pathname);
-      initiateCall(autoAcceptTarget.toUpperCase());
-    } else if (savedPartner) {
+    if (savedPartner) {
       helperText.textContent = `Reconnecting to ${savedPartner}...`;
       initiateCall(savedPartner);
     } else {
@@ -191,12 +128,11 @@ async function goOnline(myName) {
     }
   });
 
-  // Listen for incoming invite
   peer.on('call', (call) => {
     const callerName = call.peer.replace(PREFIX, '');
     const savedPartner = localStorage.getItem('stealth_active_partner');
 
-    // Auto-answer if this is our active partner reconnecting after a refresh
+    // Auto-answer immediately if our previous partner is calling back after a refresh
     if (savedPartner === callerName && !currentCall) {
       call.answer(localStream);
       setupCallEvents(call, callerName);
@@ -209,14 +145,26 @@ async function goOnline(myName) {
     helperText.textContent = `Tap Accept Invite to connect with ${callerName}.`;
   });
 
-  // Auto-recover if PeerJS signaling server drops momentarily
   peer.on('disconnected', () => {
     statusEl.textContent = 'RECONNECTING...';
     if (!peer.destroyed) peer.reconnect();
   });
 
   peer.on('error', (err) => {
-    // Ignore 'peer-unavailable' during auto-reconnect loops so user isn't spammed with alerts
+    // Retry automatically if PeerJS still holds the old ID right after a fast refresh
+    if (err.type === 'unavailable-id') {
+      helperText.textContent = 'Reclaiming callsign after refresh...';
+      setTimeout(() => goOnline(myName), 3000);
+      return;
+    }
+    // Silently recover from temporary mobile Wi-Fi drops
+    if (err.type === 'network') {
+      statusEl.textContent = 'RECONNECTING...';
+      setTimeout(() => {
+        if (peer && !peer.destroyed) peer.reconnect();
+      }, 2000);
+      return;
+    }
     if (err.type === 'peer-unavailable') {
       helperText.textContent = 'Target unit offline or still reconnecting...';
       inviteBtn.disabled = false;
@@ -231,21 +179,18 @@ async function goOnline(myName) {
   });
 }
 
-// Step 1: Manual Go Online
 onlineBtn.addEventListener('click', () => {
   const myName = myCallsignInput.value.trim().toUpperCase();
   if (!myName) return alert('Enter your callsign first.');
   goOnline(myName);
 });
 
-// Step 2A: Send Invite
 inviteBtn.addEventListener('click', () => {
   const targetName = targetCallsignInput.value.trim().toUpperCase();
   if (!targetName) return alert('Enter the target callsign.');
   initiateCall(targetName);
 });
 
-// Step 2B: 1-Click Accept Invite
 acceptBtn.addEventListener('click', () => {
   if (!incomingCall) return;
   const callerName = incomingCall.peer.replace(PREFIX, '');
@@ -253,7 +198,6 @@ acceptBtn.addEventListener('click', () => {
   setupCallEvents(incomingCall, callerName);
 });
 
-// Disconnect / Logout
 disconnectBtn.addEventListener('click', () => {
   localStorage.removeItem('stealth_active_partner');
   if (currentCall) currentCall.close();
@@ -267,7 +211,7 @@ logoutBtn.addEventListener('click', () => {
   location.reload();
 });
 
-// Warn user before accidentally closing or refreshing during an active call
+// Warn user before accidentally refreshing or closing during an active call
 window.addEventListener('beforeunload', (e) => {
   if (currentCall) {
     e.preventDefault();
@@ -288,3 +232,29 @@ window.addEventListener('DOMContentLoaded', () => {
   if (savedName && wasOnline) {
     goOnline(savedName);
   }
+});
+
+const startTalk = (e) => {
+  e.preventDefault();
+  if (audioTrack && !pttBtn.disabled) {
+    audioTrack.enabled = true;
+    pttBtn.classList.add('active');
+    pttBtn.textContent = 'TRANSMITTING...';
+  }
+};
+
+const stopTalk = (e) => {
+  e.preventDefault();
+  if (audioTrack) {
+    audioTrack.enabled = false;
+    pttBtn.classList.remove('active');
+    pttBtn.textContent = 'HOLD TO TALK';
+  }
+};
+
+pttBtn.addEventListener('mousedown', startTalk);
+pttBtn.addEventListener('mouseup', stopTalk);
+pttBtn.addEventListener('mouseleave', stopTalk);
+pttBtn.addEventListener('touchstart', startTalk, { passive: false });
+pttBtn.addEventListener('touchend', stopTalk, { passive: false });
+pttBtn.addEventListener('touchcancel', stopTalk, { passive: false });
