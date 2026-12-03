@@ -1,3 +1,14 @@
+function ensurePeerJS() {
+  if (typeof Peer !== 'undefined') return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = ['https:/', '://cloudflare.com', 'ajax', 'libs', 'peerjs', '1.5.4', 'peerjs.min.js'].join('/');
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error('Failed to load PeerJS library'));
+    document.head.appendChild(s);
+  });
+}
+
 let peer = null;
 let currentCall = null;
 let incomingCall = null;
@@ -145,7 +156,8 @@ function initiateCall(targetName) {
   setupCallEvents(call, targetName);
 }
 
-async function goOnline(myName) {
+async function goOnline(myName){
+  await ensurePeerJS();
   localStorage.setItem('stealth_callsign', myName);
   localStorage.setItem('stealth_is_online', 'true');
 
