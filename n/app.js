@@ -1,13 +1,3 @@
-function ensurePeerJS() {
-  if (typeof Peer !== 'undefined') return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = ['https:/', '://cloudflare.com', 'ajax', 'libs', 'peerjs', '1.5.4', 'peerjs.min.js'].join('/');
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error('Failed to load PeerJS library'));
-    document.head.appendChild(s);
-  });
-}
 
 let peer = null;
 let currentCall = null;
