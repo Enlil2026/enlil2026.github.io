@@ -7,6 +7,8 @@ let currentCall = null;
 let incomingCall = null;
 let localStream = null;
 let audioTrack = null;
+let activeMode = 'ptt'; // 'ptt' or 'call'
+let ringtoneInterval = null;
 
 const PREFIX = 'stealth-comms-v1-';
 
@@ -19,20 +21,50 @@ const commsPanel = document.getElementById('comms-panel');
 const myCallsignInput = document.getElementById('my-callsign');
 const onlineBtn = document.getElementById('online-btn');
 const targetCallsignInput = document.getElementById('target-callsign');
+const commsModeSelect = document.getElementById('comms-mode');
 const inviteBtn = document.getElementById('invite-btn');
 const logoutBtn = document.getElementById('logout-btn');
 
 const incomingBox = document.getElementById('incoming-box');
 const incomingText = document.getElementById('incoming-text');
 const acceptBtn = document.getElementById('accept-btn');
+const declineBtn = document.getElementById('decline-btn');
 
 const pttBtn = document.getElementById('ptt-btn');
+const muteBtn = document.getElementById('mute-btn');
 const disconnectBtn = document.getElementById('disconnect-btn');
 const helperText = document.getElementById('helper-text');
 const remoteAudio = document.getElementById('remote-audio');
 
 const savedName = localStorage.getItem('stealth_callsign');
 if (savedName) myCallsignInput.value = savedName;
+
+function startRingtone() {
+  stopRingtone();
+  const playBeep = () => {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      gain.gain.setValueAtTime(0.1, ctx.currentTime);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.3);
+    } catch (e) {}
+  };
+  playBeep();
+  ringtoneInterval = setInterval(playBeep, 1500);
+}
+
+function stopRingtone() {
+  if (ringtoneInterval) {
+    clearInterval(ringtoneInterval);
+    ringtoneInterval = null;
+  }
+}
 
 async function initMic() {
   if (!localStream) {
@@ -57,21 +89,37 @@ async function initMic() {
 
 function setupCallEvents(call, remoteCallsign) {
   currentCall = call;
-  // Remember active partner in case the page is refreshed mid-call
   localStorage.setItem('stealth_active_partner', remoteCallsign);
+  localStorage.setItem('stealth_active_mode', activeMode);
 
   call.on('stream', (remoteStream) => {
+    stopRingtone();
     remoteAudio.srcObject = remoteStream;
     remoteAudio.play().catch(() => {
       helperText.textContent = 'Tap anywhere on screen to enable incoming audio.';
     });
+
     statusEl.textContent = `CONNECTED // ${remoteCallsign}`;
     statusEl.classList.add('online');
     lobbyPanel.classList.add('hidden');
     incomingBox.classList.add('hidden');
     commsPanel.classList.remove('hidden');
-    pttBtn.disabled = false;
-    helperText.textContent = 'Hold button to transmit voice.';
+
+    if (activeMode === 'call') {
+      if (audioTrack) audioTrack.enabled = true;
+      pttBtn.classList.add('hidden');
+      if (muteBtn) {
+        muteBtn.classList.remove('hidden');
+        muteBtn.textContent = 'MIC: LIVE (TAP TO MUTE)';
+      }
+      helperText.textContent = 'Live two-way call active.';
+    } else {
+      if (audioTrack) audioTrack.enabled = false;
+      if (muteBtn) muteBtn.classList.add('hidden');
+      pttBtn.classList.remove('hidden');
+      pttBtn.disabled = false;
+      helperText.textContent = 'Hold button to transmit voice.';
+    }
   });
 
   call.on('close', () => endCallUI(true));
@@ -79,11 +127,16 @@ function setupCallEvents(call, remoteCallsign) {
 }
 
 function endCallUI(clearPartner = true) {
+  stopRingtone();
   currentCall = null;
   incomingCall = null;
+  if (audioTrack) audioTrack.enabled = false;
+
   if (clearPartner) {
     localStorage.removeItem('stealth_active_partner');
+    localStorage.removeItem('stealth_active_mode');
   }
+
   commsPanel.classList.add('hidden');
   incomingBox.classList.add('hidden');
   lobbyPanel.classList.remove('hidden');
@@ -94,12 +147,15 @@ function endCallUI(clearPartner = true) {
   helperText.textContent = 'Ready. Enter target callsign or wait for an invite.';
 }
 
-function initiateCall(targetName) {
+function initiateCall(targetName, forcedMode = null) {
+  activeMode = forcedMode || (commsModeSelect ? commsModeSelect.value : 'ptt');
   inviteBtn.disabled = true;
   inviteBtn.textContent = `CALLING ${targetName}...`;
   helperText.textContent = `Connecting to ${targetName}...`;
 
-  const call = peer.call(PREFIX + targetName, localStream);
+  const call = peer.call(PREFIX + targetName, localStream, {
+    metadata: { mode: activeMode }
+  });
   setupCallEvents(call, targetName);
 }
 
@@ -122,11 +178,11 @@ async function goOnline(myName) {
     loginPanel.classList.add('hidden');
     lobbyPanel.classList.remove('hidden');
 
-    // Auto-redial if the page was refreshed during an active call
     const savedPartner = localStorage.getItem('stealth_active_partner');
+    const savedMode = localStorage.getItem('stealth_active_mode') || 'ptt';
     if (savedPartner) {
       helperText.textContent = `Reconnecting to ${savedPartner}...`;
-      initiateCall(savedPartner);
+      initiateCall(savedPartner, savedMode);
     } else {
       helperText.textContent = 'Enter a target callsign to invite, or wait for an invite.';
     }
@@ -135,8 +191,8 @@ async function goOnline(myName) {
   peer.on('call', (call) => {
     const callerName = call.peer.replace(PREFIX, '');
     const savedPartner = localStorage.getItem('stealth_active_partner');
+    activeMode = (call.metadata && call.metadata.mode) || 'ptt';
 
-    // Auto-answer immediately if our previous partner is calling back after a refresh
     if (savedPartner === callerName && !currentCall) {
       call.answer(localStream);
       setupCallEvents(call, callerName);
@@ -144,9 +200,11 @@ async function goOnline(myName) {
     }
 
     incomingCall = call;
-    incomingText.textContent = `INVITE FROM ${callerName}`;
+    const label = activeMode === 'call' ? 'INCOMING CALL' : 'PTT HAIL';
+    incomingText.textContent = `${label} FROM ${callerName}`;
     incomingBox.classList.remove('hidden');
     helperText.textContent = `Tap Accept Invite to connect with ${callerName}.`;
+    startRingtone();
   });
 
   peer.on('disconnected', () => {
@@ -155,13 +213,11 @@ async function goOnline(myName) {
   });
 
   peer.on('error', (err) => {
-    // Retry automatically if PeerJS still holds the old ID right after a fast refresh
     if (err.type === 'unavailable-id') {
       helperText.textContent = 'Reclaiming callsign after refresh...';
       setTimeout(() => goOnline(myName), 3000);
       return;
     }
-    // Silently recover from temporary mobile Wi-Fi drops
     if (err.type === 'network') {
       statusEl.textContent = 'RECONNECTING...';
       setTimeout(() => {
@@ -197,13 +253,33 @@ inviteBtn.addEventListener('click', () => {
 
 acceptBtn.addEventListener('click', () => {
   if (!incomingCall) return;
+  stopRingtone();
   const callerName = incomingCall.peer.replace(PREFIX, '');
   incomingCall.answer(localStream);
   setupCallEvents(incomingCall, callerName);
 });
 
+if (declineBtn) {
+  declineBtn.addEventListener('click', () => {
+    stopRingtone();
+    if (incomingCall) incomingCall.close();
+    incomingCall = null;
+    incomingBox.classList.add('hidden');
+    helperText.textContent = 'Invite declined.';
+  });
+}
+
+if (muteBtn) {
+  muteBtn.addEventListener('click', () => {
+    if (!audioTrack) return;
+    audioTrack.enabled = !audioTrack.enabled;
+    muteBtn.textContent = audioTrack.enabled ? 'MIC: LIVE (TAP TO MUTE)' : 'MIC: MUTED (TAP TO UNMUTE)';
+  });
+}
+
 disconnectBtn.addEventListener('click', () => {
   localStorage.removeItem('stealth_active_partner');
+  localStorage.removeItem('stealth_active_mode');
   if (currentCall) currentCall.close();
   endCallUI(true);
 });
@@ -211,11 +287,11 @@ disconnectBtn.addEventListener('click', () => {
 logoutBtn.addEventListener('click', () => {
   localStorage.removeItem('stealth_is_online');
   localStorage.removeItem('stealth_active_partner');
+  localStorage.removeItem('stealth_active_mode');
   if (peer) peer.destroy();
   location.reload();
 });
 
-// Warn user before accidentally refreshing or closing during an active call
 window.addEventListener('beforeunload', (e) => {
   if (currentCall) {
     e.preventDefault();
@@ -223,14 +299,12 @@ window.addEventListener('beforeunload', (e) => {
   }
 });
 
-// Unlock audio autoplay on mobile/refresh with any screen tap
 document.addEventListener('click', () => {
   if (remoteAudio.srcObject && remoteAudio.paused) {
     remoteAudio.play().catch(() => {});
   }
 });
 
-// Auto-login on page load if user was previously online
 window.addEventListener('DOMContentLoaded', () => {
   const wasOnline = localStorage.getItem('stealth_is_online') === 'true';
   if (savedName && wasOnline) {
@@ -240,17 +314,8 @@ window.addEventListener('DOMContentLoaded', () => {
 
 const startTalk = (e) => {
   e.preventDefault();
-  if (audioTrack && !pttBtn.disabled) {
+  if (activeMode === 'ptt' && audioTrack && !pttBtn.disabled) {
     audioTrack.enabled = true;
-    pttBtn.classList.add('active');
-    pttBtn.textContent = 'TRANSMITTING...';
-  }
-};
-
-const stopTalk = (e) => {
-  e.preventDefault();
-  if (audioTrack) {
-    audioTrack.enabled = false;
     pttBtn.classList.remove('active');
     pttBtn.textContent = 'HOLD TO TALK';
   }
