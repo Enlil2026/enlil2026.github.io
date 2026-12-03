@@ -87,8 +87,9 @@ async function initMic() {
   }
 }
 
-function setupCallEvents(call, remoteCallsign) {
+function setupCallEvents(call, remoteCallsign, modeForThisCall = 'ptt') {
   currentCall = call;
+  activeMode = modeForThisCall; // Lock mode strictly for this call
   localStorage.setItem('stealth_active_partner', remoteCallsign);
   localStorage.setItem('stealth_active_mode', activeMode);
 
@@ -105,7 +106,7 @@ function setupCallEvents(call, remoteCallsign) {
     incomingBox.classList.add('hidden');
     commsPanel.classList.remove('hidden');
 
-    if (activeMode === 'call') {
+    if (modeForThisCall === 'call') {
       if (audioTrack) audioTrack.enabled = true;
       pttBtn.classList.add('hidden');
       if (muteBtn) {
@@ -118,6 +119,7 @@ function setupCallEvents(call, remoteCallsign) {
       if (muteBtn) muteBtn.classList.add('hidden');
       pttBtn.classList.remove('hidden');
       pttBtn.disabled = false;
+      pttBtn.textContent = 'HOLD TO TALK';
       helperText.textContent = 'Hold button to transmit voice.';
     }
   });
@@ -148,15 +150,16 @@ function endCallUI(clearPartner = true) {
 }
 
 function initiateCall(targetName, forcedMode = null) {
-  activeMode = forcedMode || (commsModeSelect ? commsModeSelect.value : 'ptt');
+  const chosenMode = forcedMode || (commsModeSelect ? commsModeSelect.value : 'ptt');
+  activeMode = chosenMode;
   inviteBtn.disabled = true;
   inviteBtn.textContent = `CALLING ${targetName}...`;
   helperText.textContent = `Connecting to ${targetName}...`;
 
   const call = peer.call(PREFIX + targetName, localStream, {
-    metadata: { mode: activeMode }
+    metadata: { mode: chosenMode }
   });
-  setupCallEvents(call, targetName);
+  setupCallEvents(call, targetName, chosenMode);
 }
 
 async function goOnline(myName) {
@@ -188,24 +191,25 @@ async function goOnline(myName) {
     }
   });
 
-  peer.on('call', (call) => {
-    const callerName = call.peer.replace(PREFIX, '');
-    const savedPartner = localStorage.getItem('stealth_active_partner');
-    activeMode = (call.metadata && call.metadata.mode) || 'ptt';
+peer.on('call', (call) => {
+  const callerName = call.peer.replace(PREFIX, '');
+  const savedPartner = localStorage.getItem('stealth_active_partner');
+  const incomingMode = (call.metadata && call.metadata.mode) ? call.metadata.mode : 'ptt';
 
-    if (savedPartner === callerName && !currentCall) {
-      call.answer(localStream);
-      setupCallEvents(call, callerName);
-      return;
-    }
+  if (savedPartner === callerName && !currentCall) {
+    call.answer(localStream);
+    setupCallEvents(call, callerName, incomingMode);
+    return;
+  }
 
-    incomingCall = call;
-    const label = activeMode === 'call' ? 'INCOMING CALL' : 'PTT HAIL';
-    incomingText.textContent = `${label} FROM ${callerName}`;
-    incomingBox.classList.remove('hidden');
-    helperText.textContent = `Tap Accept Invite to connect with ${callerName}.`;
-    startRingtone();
-  });
+  incomingCall = call;
+  incomingCall._stealthMode = incomingMode; // Store mode directly on this call object
+  const label = incomingMode === 'call' ? 'INCOMING CALL' : 'PTT HAIL';
+  incomingText.textContent = `${label} FROM ${callerName}`;
+  incomingBox.classList.remove('hidden');
+  helperText.textContent = `Tap Accept Invite to connect with ${callerName}.`;
+  startRingtone();
+});
 
   peer.on('disconnected', () => {
     statusEl.textContent = 'RECONNECTING...';
@@ -255,8 +259,9 @@ acceptBtn.addEventListener('click', () => {
   if (!incomingCall) return;
   stopRingtone();
   const callerName = incomingCall.peer.replace(PREFIX, '');
+  const modeToUse = incomingCall._stealthMode || 'ptt';
   incomingCall.answer(localStream);
-  setupCallEvents(incomingCall, callerName);
+  setupCallEvents(incomingCall, callerName, modeToUse);
 });
 
 if (declineBtn) {
