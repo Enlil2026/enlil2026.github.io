@@ -181,9 +181,11 @@ async function goOnline(myName) {
     loginPanel.classList.add('hidden');
     lobbyPanel.classList.remove('hidden');
 
+    // Only auto-reconnect ONCE right after a page refresh (and clear it immediately so it never loops)
     const savedPartner = localStorage.getItem('stealth_active_partner');
     const savedMode = localStorage.getItem('stealth_active_mode') || 'ptt';
-    if (savedPartner) {
+    if (savedPartner && !currentCall) {
+      localStorage.removeItem('stealth_active_partner');
       helperText.textContent = `Reconnecting to ${savedPartner}...`;
       initiateCall(savedPartner, savedMode);
     } else {
@@ -191,25 +193,35 @@ async function goOnline(myName) {
     }
   });
 
-peer.on('call', (call) => {
-  const callerName = call.peer.replace(PREFIX, '');
-  const savedPartner = localStorage.getItem('stealth_active_partner');
-  const incomingMode = (call.metadata && call.metadata.mode) ? call.metadata.mode : 'ptt';
+  peer.on('call', (call) => {
+    const callerName = call.peer.replace(PREFIX, '');
+    const incomingMode = (call.metadata && call.metadata.mode) ? call.metadata.mode : 'ptt';
 
-  if (savedPartner === callerName && !currentCall) {
-    call.answer(localStream);
-    setupCallEvents(call, callerName, incomingMode);
-    return;
-  }
+    // If we are ALREADY in an active call with this person, silently replace the stream without beeping!
+    if (currentCall && currentCall.peer === call.peer) {
+      currentCall.close();
+      call.answer(localStream);
+      setupCallEvents(call, callerName, incomingMode);
+      return;
+    }
 
-  incomingCall = call;
-  incomingCall._stealthMode = incomingMode; // Store mode directly on this call object
-  const label = incomingMode === 'call' ? 'INCOMING CALL' : 'PTT HAIL';
-  incomingText.textContent = `${label} FROM ${callerName}`;
-  incomingBox.classList.remove('hidden');
-  helperText.textContent = `Tap Accept Invite to connect with ${callerName}.`;
-  startRingtone();
-});
+    const savedPartner = localStorage.getItem('stealth_active_partner');
+    if (savedPartner === callerName && !currentCall) {
+      localStorage.removeItem('stealth_active_partner');
+      call.answer(localStream);
+      setupCallEvents(call, callerName, incomingMode);
+      return;
+    }
+
+    incomingCall = call;
+    incomingCall._stealthMode = incomingMode;
+    const label = incomingMode === 'call' ? 'INCOMING CALL' : 'PTT HAIL';
+    incomingText.textContent = `${label} FROM ${callerName}`;
+    incomingBox.classList.remove('hidden');
+    helperText.textContent = `Tap Accept Invite to connect with ${callerName}.`;
+    startRingtone();
+  });
+
 
   peer.on('disconnected', () => {
     statusEl.textContent = 'RECONNECTING...';
