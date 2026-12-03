@@ -292,30 +292,3 @@ window.addEventListener('DOMContentLoaded', () => {
   if (savedName && wasOnline) {
     goOnline(savedName);
   }
-
-
-// Push-to-Talk Controls
-const startTalk = (e) => {
-  e.preventDefault();
-  if (audioTrack && !pttBtn.disabled) {
-    audioTrack.enabled = true;
-    pttBtn.classList.add('active');
-    pttBtn.textContent = 'TRANSMITTING...';
-  }
-};
-
-const stopTalk = (e) => {
-  e.preventDefault();
-  if (audioTrack) {
-    audioTrack.enabled = false;
-    pttBtn.classList.remove('active');
-    pttBtn.textContent = 'HOLD TO TALK';
-  }
-};
-
-pttBtn.addEventListener('mousedown', startTalk);
-pttBtn.addEventListener('mouseup', stopTalk);
-pttBtn.addEventListener('mouseleave', stopTalk);
-pttBtn.addEventListener('touchstart', startTalk, { passive: false });
-pttBtn.addEventListener('touchend', stopTalk, { passive: false });
-pttBtn.addEventListener('touchcancel', stopTalk, { passive: false });
