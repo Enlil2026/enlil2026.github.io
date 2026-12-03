@@ -314,12 +314,17 @@ window.addEventListener('DOMContentLoaded', () => {
 
 const startTalk = (e) => {
   e.preventDefault();
+  // Unlock incoming audio on mobile browsers during a direct touch gesture
+  if (remoteAudio.srcObject && remoteAudio.paused) {
+    remoteAudio.play().catch(() => {});
+  }
   if (activeMode === 'ptt' && audioTrack && !pttBtn.disabled) {
     audioTrack.enabled = true;
     pttBtn.classList.add('active');
     pttBtn.textContent = 'TRANSMITTING...';
   }
 };
+
 
 const stopTalk = (e) => {
   e.preventDefault();
