@@ -1,7 +1,3 @@
-const peerScript = document.createElement('script');
-peerScript.src = 'https://' + ['unpkg', 'com'].join('.') + '/peerjs@1.5.4/dist/peerjs.min.js';
-document.head.appendChild(peerScript);
-
 let peer = null;
 let currentCall = null;
 let incomingCall = null;
