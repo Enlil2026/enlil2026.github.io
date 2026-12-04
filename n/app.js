@@ -51,6 +51,45 @@ function stopRingtone() {
   ringtoneAudio.currentTime = 0;
 }
 
+let wakeLock = null;
+let keepAliveAudioCtx = null;
+
+async function enableKeepAlive() {
+  // 1. Keep screen from timing out when app is open
+  try {
+    if ('wakeLock' in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+    }
+  } catch (e) {}
+
+  // 2. Play an inaudible sub-bass/silent Web Audio loop so Android doesn't suspend WebSockets on screen lock
+  try {
+    if (!keepAliveAudioCtx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      keepAliveAudioCtx = new AudioCtx();
+      const osc = keepAliveAudioCtx.createOscillator();
+      const gain = keepAliveAudioCtx.createGain();
+      gain.gain.value = 0.0001; // Virtually silent (0.01% volume)
+      osc.connect(gain);
+      gain.connect(keepAliveAudioCtx.destination);
+      osc.start();
+    }
+    if (keepAliveAudioCtx.state === 'suspended') {
+      await keepAliveAudioCtx.resume();
+    }
+  } catch (e) {}
+}
+
+// Re-acquire Wake Lock and reconnect PeerJS immediately if user unlocks phone
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    enableKeepAlive();
+    if (peer && peer.disconnected && !peer.destroyed) {
+      peer.reconnect();
+    }
+  }
+});
+
 async function initMic() {
   if (!localStream) {
     try {
@@ -165,7 +204,8 @@ async function goOnline(myName) {
     statusEl.classList.add('online');
     loginPanel.classList.add('hidden');
     lobbyPanel.classList.remove('hidden');
-
+    enableKeepAlive();
+    
     // Only auto-reconnect ONCE right after a page refresh (and clear it immediately so it never loops)
     const savedPartner = localStorage.getItem('stealth_active_partner');
     const savedMode = localStorage.getItem('stealth_active_mode') || 'ptt';
