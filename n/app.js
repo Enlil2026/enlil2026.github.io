@@ -8,7 +8,7 @@ let incomingCall = null;
 let localStream = null;
 let audioTrack = null;
 let activeMode = 'ptt'; // 'ptt' or 'call'
-let ringtoneInterval = null;
+
 
 const PREFIX = 'stealth-comms-v1-';
 
@@ -39,31 +39,20 @@ const remoteAudio = document.getElementById('remote-audio');
 const savedName = localStorage.getItem('stealth_callsign');
 if (savedName) myCallsignInput.value = savedName;
 
+const ringtoneAudio = new Audio('ringtone.mp3');
+ringtoneAudio.loop = true;
+
 function startRingtone() {
   stopRingtone();
-  const playBeep = () => {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(880, ctx.currentTime);
-      gain.gain.setValueAtTime(0.1, ctx.currentTime);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.3);
-    } catch (e) {}
-  };
-  playBeep();
-  ringtoneInterval = setInterval(playBeep, 1500);
+  ringtoneAudio.currentTime = 0;
+  ringtoneAudio.play().catch((err) => {
+    console.warn('Browser blocked ringtone autoplay until screen tap:', err);
+  });
 }
 
 function stopRingtone() {
-  if (ringtoneInterval) {
-    clearInterval(ringtoneInterval);
-    ringtoneInterval = null;
-  }
+  ringtoneAudio.pause();
+  ringtoneAudio.currentTime = 0;
 }
 
 async function initMic() {
