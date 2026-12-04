@@ -69,6 +69,19 @@ h1 {
   border: 1px solid var(--accent);
 }
 
+select {
+  width: 100%;
+  padding: 12px;
+  margin-bottom: 12px;
+  background: #0b0e11;
+  border: 1px solid #334155;
+  color: var(--accent);
+  border-radius: 4px;
+  font-size: 1rem;
+  text-align: center;
+  text-transform: uppercase;
+}
+
 input {
   width: 100%;
   padding: 12px;
