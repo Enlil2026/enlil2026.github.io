@@ -135,7 +135,7 @@ function setupCallEvents(call, remoteCallsign, modeForThisCall = 'ptt') {
       pttBtn.classList.add('hidden');
       if (muteBtn) {
         muteBtn.classList.remove('hidden');
-        muteBtn.textContent = 'MIC: LIVE (TAP TO MUTE)';
+        muteBtn.textContent = 'MUTE ';
       }
       helperText.textContent = 'Live two-way call active.';
     } else {
@@ -315,7 +315,7 @@ if (muteBtn) {
   muteBtn.addEventListener('click', () => {
     if (!audioTrack) return;
     audioTrack.enabled = !audioTrack.enabled;
-    muteBtn.textContent = audioTrack.enabled ? 'MIC: LIVE (TAP TO MUTE)' : 'MIC: MUTED (TAP TO UNMUTE)';
+    muteBtn.textContent = audioTrack.enabled ? 'MUTE MIC' : 'UN-MUTE MIC';
   });
 }
 
